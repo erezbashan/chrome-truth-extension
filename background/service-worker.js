@@ -176,6 +176,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
 
+        case 'OPEN_GEMINI_DISCUSSION': {
+          const prompt = String(message.prompt || '').trim();
+          if (!prompt) {
+            sendResponse({ ok: false, error: 'Empty Gemini prompt' });
+            break;
+          }
+          const tab = await chrome.tabs.create({ url: 'https://gemini.google.com/app' });
+          if (tab?.id) {
+            await chrome.storage.local.set({
+              pendingGeminiPrompt: {
+                tabId: tab.id,
+                prompt,
+                createdAt: Date.now()
+              }
+            });
+          }
+          sendResponse({ ok: true, tabId: tab?.id || null });
+          break;
+        }
+
+        case 'PEEK_GEMINI_PROMPT': {
+          const tabId = sender.tab?.id;
+          const stored = (await chrome.storage.local.get('pendingGeminiPrompt'))
+            .pendingGeminiPrompt;
+          const isFresh =
+            stored &&
+            stored.prompt &&
+            Date.now() - (stored.createdAt || 0) < 60000 &&
+            (!stored.tabId || stored.tabId === tabId);
+          sendResponse({ ok: true, prompt: isFresh ? stored.prompt : null });
+          break;
+        }
+
+        case 'CLEAR_GEMINI_PROMPT': {
+          const tabId = sender.tab?.id;
+          const stored = (await chrome.storage.local.get('pendingGeminiPrompt'))
+            .pendingGeminiPrompt;
+          if (!stored || !stored.tabId || stored.tabId === tabId) {
+            await chrome.storage.local.remove('pendingGeminiPrompt');
+          }
+          sendResponse({ ok: true });
+          break;
+        }
+
         default:
           sendResponse({ ok: false, error: `Unknown message type: ${message.type}` });
       }

@@ -10,7 +10,7 @@
 (() => {
   if (window.__ytTruthContentInitialized) return;
   window.__ytTruthContentInitialized = true;
-  console.info('[Truth Bar] Content script initialized (v1.0.22)');
+  console.info('[Truth Bar] Content script initialized (v1.0.23)');
 
   const STATE = {
     videoId: null,
@@ -34,7 +34,7 @@
     activeFilter: 'ALL', // 'ALL' | 'FALSE' | 'QUESTIONABLE' | 'TRUE'
     activeClaimId: null,
     settings: {
-      version: '1.0.22',
+      version: '1.0.23',
       hasApiKey: false,
       maskedKey: '',
       geminiModel: 'gemini-3.8-flash',
@@ -401,7 +401,7 @@
           </div>
 
           <div class="yt-truth-right-section">
-            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.22</span>
+            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.23</span>
             <span class="yt-truth-progress-badge" id="yt-truth-progress-badge">
               <span class="yt-truth-spinner" id="yt-truth-spinner"></span>
               <span id="yt-truth-progress-text">Starting</span>
@@ -641,7 +641,7 @@
       const includeCtx = Boolean(
         container.querySelector('#yt-truth-fb-include-ctx')?.checked
       );
-      const version = STATE.settings?.version || '1.0.22';
+      const version = STATE.settings?.version || '1.0.23';
       const videoTitle = getCleanVideoTitle();
       const currentTimeSec = Math.floor(getCurrentTimeSec());
       const videoUrl = getVideoTimestampUrl(currentTimeSec);
@@ -769,15 +769,28 @@
         const claim = getAllClaims().find((c) => c.id === claimId);
         if (!claim) return;
         const prompt = buildGeminiDiscussionPrompt(claim);
-        const ok = await copyTextToClipboard(prompt);
+        // Copy to clipboard as a backup, then open Gemini tab with auto-injection via background worker
+        await copyTextToClipboard(prompt);
+        let openedViaSw = false;
+        try {
+          const resp = await chrome.runtime.sendMessage({
+            type: 'OPEN_GEMINI_DISCUSSION',
+            prompt
+          });
+          openedViaSw = Boolean(resp?.ok);
+        } catch {
+          openedViaSw = false;
+        }
+        if (!openedViaSw) {
+          window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
+        }
         reportActionStatus(
           geminiBtn,
-          ok,
-          '✓ Prompt copied — paste in Gemini',
+          true,
+          openedViaSw ? '✓ Opening Gemini with prompt...' : '✓ Prompt copied — paste in Gemini',
           'Opening Gemini...',
-          3500
+          3000
         );
-        window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
       }
     });
 
@@ -1293,7 +1306,7 @@
           <span class="yt-truth-copy-wrap">
             <button type="button" class="yt-truth-card-action-btn yt-truth-gemini-claim-btn" data-claim-id="${escapeHtml(
               c.id
-            )}" title="Copy discussion prompt &amp; open Gemini">✨ Discuss in Gemini ↗</button>
+            )}" title="Open Gemini and automatically send this claim to discuss">✨ Discuss in Gemini ↗</button>
             <span class="yt-truth-action-status" role="status"></span>
           </span>
         </div>

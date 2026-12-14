@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Truth Bar for YouTube, Coursera & edX — Live AI Fact Checker",
-  "version": "1.0.22",
+  "version": "1.0.23",
   "description": "Automatic, real-time fact-checking for YouTube, Coursera, and edX videos using Closed Captions and Gemini with Google Search Grounding.",
   "permissions": [
     "storage",
@@ -11,7 +11,8 @@
     "https://generativelanguage.googleapis.com/*",
     "https://*.youtube.com/*",
     "https://*.coursera.org/*",
-    "https://*.edx.org/*"
+    "https://*.edx.org/*",
+    "https://gemini.google.com/*"
   ],
   "background": {
     "service_worker": "background/service-worker.js",
@@ -62,6 +63,16 @@
       ],
       "run_at": "document_idle",
       "all_frames": true,
+      "world": "ISOLATED"
+    },
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content/gemini-bridge.js"
+      ],
+      "run_at": "document_idle",
       "world": "ISOLATED"
     }
   ]
