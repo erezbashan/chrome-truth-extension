@@ -10,7 +10,7 @@
 (() => {
   if (window.__ytTruthContentInitialized) return;
   window.__ytTruthContentInitialized = true;
-  console.info('[Truth Bar] Content script initialized (v1.0.21)');
+  console.info('[Truth Bar] Content script initialized (v1.0.22)');
 
   const STATE = {
     videoId: null,
@@ -34,7 +34,7 @@
     activeFilter: 'ALL', // 'ALL' | 'FALSE' | 'QUESTIONABLE' | 'TRUE'
     activeClaimId: null,
     settings: {
-      version: '1.0.21',
+      version: '1.0.22',
       hasApiKey: false,
       maskedKey: '',
       geminiModel: 'gemini-3.8-flash',
@@ -53,12 +53,21 @@
   let reqCounter = 0;
   let rafPending = false;
   let ttPolicy = null;
+  const lastHtmlByEl = new WeakMap();
+  const actionStatusTimers = new WeakMap();
+  let lastStatusAnnouncement = '';
+  let lastDrawerViewKey = '';
+  let isPointerSelectingDrawer = false;
 
   /**
-   * Safe HTML setter compatible with YouTube's TrustedTypes CSP
+   * Safe HTML setter compatible with YouTube's TrustedTypes CSP.
+   * Memoizes the last rendered HTML per element so frequent timeupdate ticks
+   * never wipe active text selection or scroll position when content hasn't changed.
    */
   function setSafeHtml(el, html) {
     if (!el) return;
+    if (lastHtmlByEl.get(el) === html) return;
+    lastHtmlByEl.set(el, html);
     try {
       if (window.trustedTypes && window.trustedTypes.createPolicy) {
         if (!ttPolicy) {
@@ -73,6 +82,156 @@
       // Fallback below if policy creation is restricted
     }
     el.innerHTML = html;
+  }
+
+  /**
+   * Only assign textContent when changed so Chrome never collapses an active text selection.
+   */
+  function setTextIfChanged(el, text) {
+    if (!el) return;
+    const next = String(text ?? '');
+    if (el.textContent !== next) {
+      el.textContent = next;
+    }
+  }
+
+  function hasActiveSelectionInside(el) {
+    if (!el) return false;
+    try {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString()) return false;
+      return (
+        (sel.anchorNode && el.contains(sel.anchorNode)) ||
+        (sel.focusNode && el.contains(sel.focusNode))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function getCleanVideoTitle() {
+    return (
+      STATE.metadata?.title ||
+      document.title.replace(/ - YouTube$/, '').replace(/\s*[|-]\s*(Coursera|edX).*$/i, '') ||
+      'Video'
+    ).trim();
+  }
+
+  function getVideoTimestampUrl(seconds) {
+    const sec = Math.max(0, Math.floor(seconds || 0));
+    const isYtId =
+      STATE.videoId &&
+      !STATE.videoId.startsWith('coursera_') &&
+      !STATE.videoId.startsWith('edx_');
+    if (isYtId) {
+      return isShortsPage()
+        ? `https://www.youtube.com/shorts/${STATE.videoId}`
+        : `https://www.youtube.com/watch?v=${STATE.videoId}&t=${sec}s`;
+    }
+    return window.location.href;
+  }
+
+  function buildClaimShareData(claim) {
+    const videoTitle = getCleanVideoTitle();
+    const videoUrl = getVideoTimestampUrl(claim.startTime);
+    const timeLabel = formatTime(claim.startTime);
+    const verdictEmoji =
+      claim.verdict === 'TRUE' ? '✅' : claim.verdict === 'FALSE' ? '❌' : '⚠️';
+
+    const lines = [
+      `${verdictEmoji} ${claim.verdict} (${timeLabel}) — "${claim.claimText}"`,
+      `Fact check: ${claim.explanation}`
+    ];
+    if (Array.isArray(claim.sources) && claim.sources.length > 0 && claim.sources[0]?.url) {
+      lines.push(`Source: ${claim.sources[0].url}`);
+    }
+    const textWithoutUrl = lines.join('\n');
+    const fullText = `${textWithoutUrl}\nVideo: ${videoTitle} — ${videoUrl}`;
+
+    return {
+      title: `${verdictEmoji} ${claim.verdict}: ${videoTitle}`,
+      videoTitle,
+      videoUrl,
+      textWithoutUrl,
+      fullText
+    };
+  }
+
+  function buildGeminiDiscussionPrompt(claim) {
+    const videoTitle = getCleanVideoTitle();
+    const videoUrl = getVideoTimestampUrl(claim.startTime);
+    const timeLabel = formatTime(claim.startTime);
+    const lines = [
+      `I'm watching "${videoTitle}" (${videoUrl}) and at ${timeLabel} the speaker claims:`,
+      `"${claim.claimText}"`,
+      '',
+      `A fact-check marked this as ${claim.verdict}: "${claim.explanation}"`,
+      '',
+      'Can you explain the full context, evidence, and any nuances around this claim so we can discuss it?'
+    ];
+    return lines.join('\n');
+  }
+
+  function legacyCopy(text) {
+    const previousFocus = document.activeElement;
+    const field = Object.assign(document.createElement('textarea'), { value: text });
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0;pointer-events:none;';
+    document.body.append(field);
+    field.select();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      field.remove();
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  async function copyTextToClipboard(text) {
+    if (!text) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fall through to synchronous fallback when clipboard API is blocked (e.g. iframe policy)
+    }
+    return legacyCopy(text);
+  }
+
+  function reportActionStatus(button, ok, successMsg = 'Copied', failMsg = 'Copy failed', durationMs = 2200) {
+    if (!button) return;
+    const tip = button.nextElementSibling;
+    clearTimeout(actionStatusTimers.get(button));
+    button.removeAttribute('data-copied');
+    button.removeAttribute('data-failed');
+
+    let message = ok ? successMsg : failMsg;
+    if (message === lastStatusAnnouncement) {
+      message += '\u00A0';
+    }
+    lastStatusAnnouncement = message;
+
+    if (tip) tip.textContent = '';
+    void button.offsetWidth;
+    button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+    requestAnimationFrame(() => {
+      if (tip) tip.textContent = message;
+    });
+
+    actionStatusTimers.set(
+      button,
+      setTimeout(() => {
+        button.removeAttribute('data-copied');
+        button.removeAttribute('data-failed');
+        if (tip) tip.textContent = '';
+      }, durationMs)
+    );
   }
 
   // Listen for responses from page-bridge.js (MAIN world)
@@ -242,7 +401,7 @@
           </div>
 
           <div class="yt-truth-right-section">
-            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.21</span>
+            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.22</span>
             <span class="yt-truth-progress-badge" id="yt-truth-progress-badge">
               <span class="yt-truth-spinner" id="yt-truth-spinner"></span>
               <span id="yt-truth-progress-text">Starting</span>
@@ -334,10 +493,11 @@
       </div>
     `);
 
-    // Toggle drawer when clicking the bar
+    // Toggle drawer when clicking the bar (unless user just dragged to select text)
     const barEl = container.querySelector('#yt-truth-bar');
     barEl.addEventListener('click', (e) => {
       if (e.target.closest('.yt-truth-timeline-tick')) return;
+      if (hasActiveSelectionInside(barEl)) return;
 
       // Clicking specifically on the "▼ Claims (N)" button on the right opens/toggles ALL claims
       if (e.target.closest('#yt-truth-expand-btn')) {
@@ -353,7 +513,7 @@
 
       // Clicking on the bar itself (e.g. on the active claim being evaluated):
       // Show ONLY the current claim in SINGLE mode (with a "More / Show all claims" button)
-      const currentTime = videoEl ? videoEl.currentTime || 0 : 0;
+      const currentTime = getCurrentTimeSec();
       const activeClaim = findActiveClaimAtTime(currentTime);
 
       if (STATE.drawerOpen) {
@@ -367,6 +527,28 @@
         STATE.drawerMode = 'ALL';
       }
       scheduleRender();
+    });
+
+    // Track pointer drag selection inside drawer so background chunk updates never interrupt drag-copy
+    const drawerNode = container.querySelector('#yt-truth-drawer');
+    drawerNode?.addEventListener('pointerdown', () => {
+      isPointerSelectingDrawer = true;
+    });
+    window.addEventListener('pointerup', () => {
+      if (isPointerSelectingDrawer) {
+        isPointerSelectingDrawer = false;
+      }
+    });
+    window.addEventListener('pointercancel', () => {
+      isPointerSelectingDrawer = false;
+    });
+
+    // Prevent clicks/drags inside Truth Bar or Drawer from bubbling to YouTube's fullscreen #movie_player
+    container.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+    });
+    container.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
     });
 
     // Filter buttons inside drawer
@@ -459,18 +641,10 @@
       const includeCtx = Boolean(
         container.querySelector('#yt-truth-fb-include-ctx')?.checked
       );
-      const version = STATE.settings?.version || '1.0.21';
-      const videoTitle = STATE.metadata?.title || document.title.replace(/ - YouTube$/, '');
+      const version = STATE.settings?.version || '1.0.22';
+      const videoTitle = getCleanVideoTitle();
       const currentTimeSec = Math.floor(getCurrentTimeSec());
-      const isYtId =
-        STATE.videoId &&
-        !STATE.videoId.startsWith('coursera_') &&
-        !STATE.videoId.startsWith('edx_');
-      const videoUrl = isYtId
-        ? isShortsPage()
-          ? `https://www.youtube.com/shorts/${STATE.videoId}`
-          : `https://www.youtube.com/watch?v=${STATE.videoId}&t=${currentTimeSec}s`
-        : window.location.href;
+      const videoUrl = getVideoTimestampUrl(currentTimeSec);
 
       const subject = `[Truth Bar v${version}] ${category}: ${videoTitle.slice(0, 55)}`;
       const bodyLines = [
@@ -514,11 +688,12 @@
       scheduleRender();
     });
 
-    // Delegate click on timeline ticks, claim card seek buttons, and "More / Show all" button
-    container.addEventListener('click', (e) => {
+    // Delegate click on timeline ticks, claim card actions (seek, copy, share, Gemini), and footer controls
+    container.addEventListener('click', async (e) => {
+      e.stopPropagation();
+
       const tick = e.target.closest('.yt-truth-timeline-tick');
       if (tick) {
-        e.stopPropagation();
         const sec = parseFloat(tick.getAttribute('data-start') || '0');
         const claimId = tick.getAttribute('data-claim-id');
         seekToSeconds(sec);
@@ -533,7 +708,6 @@
 
       const showAllBtn = e.target.closest('#yt-truth-show-all-btn');
       if (showAllBtn) {
-        e.stopPropagation();
         STATE.drawerMode = 'ALL';
         scheduleRender();
         return;
@@ -541,7 +715,6 @@
 
       const closeSingleBtn = e.target.closest('#yt-truth-close-single-btn, #yt-truth-close-drawer-btn');
       if (closeSingleBtn) {
-        e.stopPropagation();
         STATE.drawerOpen = false;
         scheduleRender();
         return;
@@ -549,9 +722,62 @@
 
       const seekBtn = e.target.closest('.yt-truth-seek-btn');
       if (seekBtn) {
-        e.stopPropagation();
         const sec = parseFloat(seekBtn.getAttribute('data-start') || '0');
         seekToSeconds(sec);
+        return;
+      }
+
+      const copyBtn = e.target.closest('.yt-truth-copy-claim-btn');
+      if (copyBtn) {
+        const claimId = copyBtn.getAttribute('data-claim-id');
+        const claim = getAllClaims().find((c) => c.id === claimId);
+        if (!claim) return;
+        const { fullText } = buildClaimShareData(claim);
+        const ok = await copyTextToClipboard(fullText);
+        reportActionStatus(copyBtn, ok, '✓ Copied', 'Copy failed');
+        return;
+      }
+
+      const shareBtn = e.target.closest('.yt-truth-share-claim-btn');
+      if (shareBtn) {
+        const claimId = shareBtn.getAttribute('data-claim-id');
+        const claim = getAllClaims().find((c) => c.id === claimId);
+        if (!claim) return;
+        const shareData = buildClaimShareData(claim);
+        if (typeof navigator.share === 'function') {
+          try {
+            await navigator.share({
+              title: shareData.title,
+              text: shareData.textWithoutUrl,
+              url: shareData.videoUrl
+            });
+            reportActionStatus(shareBtn, true, '✓ Shared', 'Share failed');
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            // Fallback to copying share snippet below
+          }
+        }
+        const ok = await copyTextToClipboard(shareData.fullText);
+        reportActionStatus(shareBtn, ok, '✓ Share text copied', 'Share failed');
+        return;
+      }
+
+      const geminiBtn = e.target.closest('.yt-truth-gemini-claim-btn');
+      if (geminiBtn) {
+        const claimId = geminiBtn.getAttribute('data-claim-id');
+        const claim = getAllClaims().find((c) => c.id === claimId);
+        if (!claim) return;
+        const prompt = buildGeminiDiscussionPrompt(claim);
+        const ok = await copyTextToClipboard(prompt);
+        reportActionStatus(
+          geminiBtn,
+          ok,
+          '✓ Prompt copied — paste in Gemini',
+          'Opening Gemini...',
+          3500
+        );
+        window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
       }
     });
 
@@ -875,18 +1101,20 @@
 
         verdictBadge.style.display = 'inline-block';
         verdictBadge.className = `yt-truth-verdict-badge verdict-${vLower}`;
-        verdictBadge.textContent =
+        setTextIfChanged(
+          verdictBadge,
           activeClaim.verdict === 'TRUE'
             ? '✓ TRUE'
             : activeClaim.verdict === 'FALSE'
             ? '✗ FALSE'
-            : '⚠ QUESTIONABLE';
+            : '⚠ QUESTIONABLE'
+        );
 
         liveTimeEl.style.display = 'inline-block';
-        liveTimeEl.textContent = formatTime(activeClaim.startTime);
+        setTextIfChanged(liveTimeEl, formatTime(activeClaim.startTime));
 
-        liveClaimEl.textContent = `"${activeClaim.claimText}"`;
-        liveExpEl.textContent = activeClaim.explanation;
+        setTextIfChanged(liveClaimEl, `"${activeClaim.claimText}"`);
+        setTextIfChanged(liveExpEl, activeClaim.explanation);
 
         searchingPill.style.display = activeClaim.verifyingWithSearch ? 'inline-block' : 'none';
       } else {
@@ -897,14 +1125,14 @@
         searchingPill.style.display = 'none';
 
         if (STATE.error) {
-          liveClaimEl.textContent = `Error: ${STATE.error}`;
-          liveExpEl.textContent = '';
+          setTextIfChanged(liveClaimEl, `Error: ${STATE.error}`);
+          setTextIfChanged(liveExpEl, '');
         } else if (metrics.checkedCount === 0 && STATE.isAnalyzing) {
-          liveClaimEl.textContent = 'Fact-checking video captions...';
-          liveExpEl.textContent = '';
+          setTextIfChanged(liveClaimEl, 'Fact-checking video captions...');
+          setTextIfChanged(liveExpEl, '');
         } else {
-          liveClaimEl.textContent = 'Listening for factual claims...';
-          liveExpEl.textContent = '';
+          setTextIfChanged(liveClaimEl, 'Listening for factual claims...');
+          setTextIfChanged(liveExpEl, '');
         }
       }
 
@@ -994,7 +1222,7 @@
     setSafeHtml(ticksContainer, tickHtml.join(''));
   }
 
-  function renderClaimCardHtml(c, isCurrent, singleModeFooterHtml = '') {
+  function renderClaimCardHtml(c, singleModeFooterHtml = '') {
     const vLower = c.verdict.toLowerCase();
     const badgeLabel =
       c.verdict === 'TRUE'
@@ -1025,10 +1253,11 @@
           </div>`
         : '';
 
+    const searchQuery = String(c.claimText || '').trim().slice(0, 220);
+    const googleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(searchQuery)}`;
+
     return `
-      <div class="yt-truth-claim-card card-${vLower} ${
-      isCurrent ? 'active-now' : ''
-    }" data-claim-id="${escapeHtml(c.id)}">
+      <div class="yt-truth-claim-card card-${vLower}" data-claim-id="${escapeHtml(c.id)}">
         <div class="yt-truth-card-top">
           <div class="yt-truth-card-left-meta">
             <button type="button" class="yt-truth-seek-btn" data-start="${
@@ -1045,6 +1274,29 @@
         <div class="yt-truth-card-claim">"${escapeHtml(c.claimText)}"</div>
         <div class="yt-truth-card-explanation">${escapeHtml(c.explanation)}</div>
         ${sourcesHtml}
+        <div class="yt-truth-card-actions">
+          <span class="yt-truth-copy-wrap">
+            <button type="button" class="yt-truth-card-action-btn yt-truth-copy-claim-btn" data-claim-id="${escapeHtml(
+              c.id
+            )}" title="Copy claim, explanation &amp; timestamp link">📋 Copy</button>
+            <span class="yt-truth-action-status" role="status"></span>
+          </span>
+          <span class="yt-truth-copy-wrap">
+            <button type="button" class="yt-truth-card-action-btn yt-truth-share-claim-btn" data-claim-id="${escapeHtml(
+              c.id
+            )}" title="Share this fact check">↗ Share</button>
+            <span class="yt-truth-action-status" role="status"></span>
+          </span>
+          <a class="yt-truth-card-action-btn yt-truth-search-claim-link" href="${escapeHtml(
+            googleSearchUrl
+          )}" target="_blank" rel="noopener noreferrer" title="Search Google to learn more about this claim">🔍 Search Google ↗</a>
+          <span class="yt-truth-copy-wrap">
+            <button type="button" class="yt-truth-card-action-btn yt-truth-gemini-claim-btn" data-claim-id="${escapeHtml(
+              c.id
+            )}" title="Copy discussion prompt &amp; open Gemini">✨ Discuss in Gemini ↗</button>
+            <span class="yt-truth-action-status" role="status"></span>
+          </span>
+        </div>
         ${singleModeFooterHtml}
       </div>
     `;
@@ -1058,6 +1310,11 @@
 
     const allClaims = getAllClaims();
 
+    const currentViewKey = `${STATE.videoId}|${STATE.drawerMode}|${STATE.activeFilter}|${STATE.focusedClaimId}`;
+    const isSameView = currentViewKey === lastDrawerViewKey;
+    const preserveSelection =
+      isSameView && (isPointerSelectingDrawer || hasActiveSelectionInside(listEl));
+
     // SINGLE-CLAIM FOCUS MODE: Show only the clicked/focused claim + a "More (All N claims)" button
     if (STATE.drawerMode === 'SINGLE') {
       const targetClaim =
@@ -1067,17 +1324,20 @@
 
       if (targetClaim) {
         if (headerEl) headerEl.classList.add('hidden');
-        const footerHtml = `
-          <div class="yt-truth-single-footer">
-            <button type="button" class="yt-truth-more-btn" id="yt-truth-show-all-btn">
-              More • Show all ${metrics.totalClaims} claims ▼
-            </button>
-            <button type="button" class="yt-truth-action-btn" id="yt-truth-close-single-btn">
-              ✕ Close
-            </button>
-          </div>
-        `;
-        setSafeHtml(listEl, renderClaimCardHtml(targetClaim, false, footerHtml));
+        if (!preserveSelection) {
+          const footerHtml = `
+            <div class="yt-truth-single-footer">
+              <button type="button" class="yt-truth-more-btn" id="yt-truth-show-all-btn">
+                More • Show all ${metrics.totalClaims} claims ▼
+              </button>
+              <button type="button" class="yt-truth-action-btn" id="yt-truth-close-single-btn">
+                ✕ Close
+              </button>
+            </div>
+          `;
+          setSafeHtml(listEl, renderClaimCardHtml(targetClaim, footerHtml));
+          lastDrawerViewKey = currentViewKey;
+        }
         return;
       }
       // Fallback to ALL mode if no target claim exists
@@ -1089,49 +1349,61 @@
     filterBtns.forEach((btn) => {
       const f = btn.getAttribute('data-filter');
       btn.classList.toggle('active', f === STATE.activeFilter);
-      if (f === 'ALL') btn.textContent = `All (${metrics.totalClaims})`;
-      if (f === 'FALSE') btn.textContent = `✗ False (${metrics.falseCount})`;
-      if (f === 'QUESTIONABLE') btn.textContent = `⚠ Questionable (${metrics.questionableCount})`;
-      if (f === 'TRUE') btn.textContent = `✓ True (${metrics.trueCount})`;
+      if (f === 'ALL') setTextIfChanged(btn, `All (${metrics.totalClaims})`);
+      if (f === 'FALSE') setTextIfChanged(btn, `✗ False (${metrics.falseCount})`);
+      if (f === 'QUESTIONABLE') setTextIfChanged(btn, `⚠ Questionable (${metrics.questionableCount})`);
+      if (f === 'TRUE') setTextIfChanged(btn, `✓ True (${metrics.trueCount})`);
     });
 
     if (!metrics.isRelevant) {
-      setSafeHtml(
-        summaryEl,
-        `<strong>Not Applicable (N/A):</strong> This video was classified as <strong>${escapeHtml(
-          STATE.irrelevantReason || 'Entertainment / Non-factual'
-        )}</strong> (0% relevant for fact-checking).`
-      );
-      setSafeHtml(
-        listEl,
-        `<div class="yt-truth-empty-state">No factual claims to check in this video.</div>`
-      );
+      if (!hasActiveSelectionInside(summaryEl)) {
+        setSafeHtml(
+          summaryEl,
+          `<strong>Not Applicable (N/A):</strong> This video was classified as <strong>${escapeHtml(
+            STATE.irrelevantReason || 'Entertainment / Non-factual'
+          )}</strong> (0% relevant for fact-checking).`
+        );
+      }
+      if (!preserveSelection) {
+        setSafeHtml(
+          listEl,
+          `<div class="yt-truth-empty-state">No factual claims to check in this video.</div>`
+        );
+        lastDrawerViewKey = currentViewKey;
+      }
       return;
     }
 
     if (metrics.checkedCount === 0) {
-      setSafeHtml(summaryEl, `Analyzing video captions in parallel with playback...`);
-      setSafeHtml(
-        listEl,
-        `<div class="yt-truth-empty-state">Extracting and verifying claims from current playback window...</div>`
-      );
+      if (!hasActiveSelectionInside(summaryEl)) {
+        setSafeHtml(summaryEl, `Analyzing video captions in parallel with playback...`);
+      }
+      if (!preserveSelection) {
+        setSafeHtml(
+          listEl,
+          `<div class="yt-truth-empty-state">Extracting and verifying claims from current playback window...</div>`
+        );
+        lastDrawerViewKey = currentViewKey;
+      }
       return;
     }
 
-    setSafeHtml(
-      summaryEl,
-      `<strong>${
-        metrics.relevancePct ?? 0
-      }% of analyzed content</strong> is relevant for fact-checking. Out of <strong>${
-        metrics.totalClaims
-      } claims</strong> checked across ${metrics.checkedCount} window${
-        metrics.checkedCount === 1 ? '' : 's'
-      }, the accuracy score is <strong>${
-        metrics.accuracyPct !== null ? `${metrics.accuracyPct}%` : '100%'
-      }</strong> (${metrics.trueCount} True, ${metrics.questionableCount} Questionable, ${
-        metrics.falseCount
-      } False).`
-    );
+    if (!hasActiveSelectionInside(summaryEl)) {
+      setSafeHtml(
+        summaryEl,
+        `<strong>${
+          metrics.relevancePct ?? 0
+        }% of analyzed content</strong> is relevant for fact-checking. Out of <strong>${
+          metrics.totalClaims
+        } claims</strong> checked across ${metrics.checkedCount} window${
+          metrics.checkedCount === 1 ? '' : 's'
+        }, the accuracy score is <strong>${
+          metrics.accuracyPct !== null ? `${metrics.accuracyPct}%` : '100%'
+        }</strong> (${metrics.trueCount} True, ${metrics.questionableCount} Questionable, ${
+          metrics.falseCount
+        } False).`
+      );
+    }
 
     let claims = allClaims;
     if (STATE.activeFilter !== 'ALL') {
@@ -1139,19 +1411,29 @@
     }
 
     if (claims.length === 0) {
-      setSafeHtml(
-        listEl,
-        `<div class="yt-truth-empty-state">No claims match the "${STATE.activeFilter}" filter yet.</div>`
-      );
+      if (!preserveSelection) {
+        setSafeHtml(
+          listEl,
+          `<div class="yt-truth-empty-state">No claims match the "${STATE.activeFilter}" filter yet.</div>`
+        );
+        lastDrawerViewKey = currentViewKey;
+      }
       return;
     }
 
-    setSafeHtml(
-      listEl,
-      claims
-        .map((c) => renderClaimCardHtml(c, Boolean(activeClaim && activeClaim.id === c.id)))
-        .join('')
-    );
+    if (!preserveSelection) {
+      setSafeHtml(
+        listEl,
+        claims.map((c) => renderClaimCardHtml(c)).join('')
+      );
+      lastDrawerViewKey = currentViewKey;
+    }
+
+    // Highlight active claim in-place without rebuilding DOM (preserves text selection & scroll)
+    const activeId = activeClaim ? activeClaim.id : null;
+    listEl.querySelectorAll('.yt-truth-claim-card').forEach((cardEl) => {
+      cardEl.classList.toggle('active-now', cardEl.getAttribute('data-claim-id') === activeId);
+    });
   }
 
   /**

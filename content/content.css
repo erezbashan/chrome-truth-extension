@@ -10,7 +10,8 @@
   margin: 0 0 8px 0;
   position: relative;
   z-index: 2020;
-  user-select: none;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 #yt-truth-root * {
@@ -115,6 +116,7 @@
   flex-shrink: 0;
   padding-right: 12px;
   border-right: 1px solid rgba(255, 255, 255, 0.16);
+  user-select: none;
 }
 
 .yt-truth-brand-dot {
@@ -361,6 +363,7 @@
   height: 7px;
   background: rgba(15, 23, 42, 0.85);
   border-top: 1px solid rgba(255, 255, 255, 0.08);
+  user-select: none;
 }
 
 .yt-truth-timeline-chunk {
@@ -441,6 +444,9 @@
   font-size: 12.5px;
   color: #cbd5e1;
   line-height: 1.4;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .yt-truth-drawer-summary strong {
@@ -733,12 +739,18 @@
   color: #f8fafc;
   margin-bottom: 4px;
   line-height: 1.35;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .yt-truth-card-explanation {
   font-size: 12px;
   color: #cbd5e1;
   line-height: 1.4;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .yt-truth-card-sources {
@@ -806,4 +818,130 @@
   text-align: center;
   color: #94a3b8;
   font-size: 12.5px;
+}
+
+/* Keep buttons non-selectable while keeping card & drawer text freely selectable */
+#yt-truth-root button,
+.yt-truth-card-action-btn {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Claim Card Action Bar: Copy, Share, Search Google, Discuss in Gemini */
+.yt-truth-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.yt-truth-copy-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.yt-truth-card-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.6);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.yt-truth-card-action-btn:hover {
+  background: rgba(51, 65, 85, 0.9);
+  border-color: rgba(148, 163, 184, 0.55);
+  color: #ffffff;
+}
+
+.yt-truth-card-action-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+.yt-truth-gemini-claim-btn {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #bfdbfe;
+}
+
+.yt-truth-gemini-claim-btn:hover {
+  background: rgba(59, 130, 246, 0.32);
+  border-color: rgba(147, 197, 253, 0.65);
+  color: #ffffff;
+}
+
+.yt-truth-card-action-btn[data-copied] {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #a7f3d0;
+}
+
+.yt-truth-card-action-btn[data-failed] {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+}
+
+/* Accessible live-region status bubble (shown/hidden via opacity so screen readers announce updates) */
+.yt-truth-action-status {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%) translateY(2px);
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 20;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.yt-truth-card-action-btn[data-copied] + .yt-truth-action-status,
+.yt-truth-card-action-btn[data-failed] + .yt-truth-action-status {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.yt-truth-card-action-btn[data-copied] + .yt-truth-action-status {
+  border-color: rgba(52, 211, 153, 0.6);
+  color: #a7f3d0;
+}
+
+.yt-truth-card-action-btn[data-failed] + .yt-truth-action-status {
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yt-truth-action-status {
+    transform: translateX(-50%);
+    transition: opacity 0.15s ease;
+  }
+  .yt-truth-card-action-btn[data-copied] + .yt-truth-action-status,
+  .yt-truth-card-action-btn[data-failed] + .yt-truth-action-status {
+    transform: translateX(-50%);
+  }
 }
