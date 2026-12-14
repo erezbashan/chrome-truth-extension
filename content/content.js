@@ -10,7 +10,7 @@
 (() => {
   if (window.__ytTruthContentInitialized) return;
   window.__ytTruthContentInitialized = true;
-  console.info('[Truth Bar] Content script initialized (v1.0.23)');
+  console.info('[Truth Bar] Content script initialized (v1.0.24)');
 
   const STATE = {
     videoId: null,
@@ -34,14 +34,14 @@
     activeFilter: 'ALL', // 'ALL' | 'FALSE' | 'QUESTIONABLE' | 'TRUE'
     activeClaimId: null,
     settings: {
-      version: '1.0.23',
+      version: '1.0.24',
       hasApiKey: false,
       maskedKey: '',
       geminiModel: 'gemini-3.8-flash',
       enableSearchGrounding: true,
       autoCheck: true,
-      chunkDurationSec: 900,
-      lookaheadBufferSec: 60,
+      chunkDurationSec: 300,
+      lookaheadBufferSec: 45,
       lingerDurationSec: 10
     }
   };
@@ -401,7 +401,7 @@
           </div>
 
           <div class="yt-truth-right-section">
-            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.23</span>
+            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.24</span>
             <span class="yt-truth-progress-badge" id="yt-truth-progress-badge">
               <span class="yt-truth-spinner" id="yt-truth-spinner"></span>
               <span id="yt-truth-progress-text">Starting</span>
@@ -641,7 +641,7 @@
       const includeCtx = Boolean(
         container.querySelector('#yt-truth-fb-include-ctx')?.checked
       );
-      const version = STATE.settings?.version || '1.0.23';
+      const version = STATE.settings?.version || '1.0.24';
       const videoTitle = getCleanVideoTitle();
       const currentTimeSec = Math.floor(getCurrentTimeSec());
       const videoUrl = getVideoTimestampUrl(currentTimeSec);
@@ -1467,7 +1467,7 @@
    */
   function buildOnDemandWindow(windowStartSec) {
     if (!Array.isArray(STATE.segments) || STATE.segments.length === 0) return null;
-    const windowDuration = STATE.settings.chunkDurationSec || 900; // 15 minutes default
+    const windowDuration = STATE.settings.chunkDurationSec || 300; // 5 minutes default
     let maxEndSec = windowStartSec + windowDuration;
 
     // Don't overlap if there is already an analyzed window ahead of windowStartSec
@@ -1505,9 +1505,9 @@
   function getNeededWindowAtCurrentTime() {
     if (!STATE.hasCaptions || !STATE.segments.length) return null;
     const lastVideoSegEnd = STATE.segments[STATE.segments.length - 1].end;
-    const windowDuration = STATE.settings.chunkDurationSec || 900;
+    const windowDuration = STATE.settings.chunkDurationSec || 300;
 
-    // For Shorts or any video shorter than a single 15-minute window, always check from 0:00 in 1 call
+    // For Shorts or any video shorter than a single window, always check from 0:00 in 1 call
     // (Prevents checking only the last few seconds of a Short if refreshed near the end or during Shorts scroll)
     if (isShortsPage() || lastVideoSegEnd <= windowDuration) {
       if (Object.keys(STATE.analyzedChunks).length > 0) return null;
@@ -1515,7 +1515,7 @@
     }
 
     const currentTime = getCurrentTimeSec();
-    const lookahead = STATE.settings.lookaheadBufferSec || 60;
+    const lookahead = STATE.settings.lookaheadBufferSec || 45;
 
     const covering = findCoveringWindow(currentTime);
     if (!covering) {

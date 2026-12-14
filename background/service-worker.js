@@ -268,15 +268,23 @@ async function getEffectiveSettings() {
   };
 }
 
+const CACHE_SCHEMA_VERSION = 2;
+
 async function getVideoCache(videoId) {
   const key = `video_cache_${videoId}`;
   const data = await chrome.storage.local.get(key);
-  return data[key] || null;
+  const cached = data[key] || null;
+  if (cached && cached.schemaVersion !== CACHE_SCHEMA_VERSION) {
+    return null;
+  }
+  return cached;
 }
 
 async function saveVideoCache(videoId, cacheData) {
   const key = `video_cache_${videoId}`;
-  await chrome.storage.local.set({ [key]: cacheData });
+  await chrome.storage.local.set({
+    [key]: { ...cacheData, schemaVersion: CACHE_SCHEMA_VERSION }
+  });
 }
 
 function formatSec(sec) {
@@ -510,22 +518,27 @@ INSTRUCTIONS:
    - Estimate what percentage (0 to 100) of this transcript chunk consists of checkable factual statements about the real world versus opinions, jokes, greetings, sponsor reads, rhetorical questions, or casual banter.
    - CONSISTENCY RULE: If "chunkFactualPercentage" > 0, you MUST extract the checkable factual claim(s) in the "claims" array below. Only return an empty "claims" array ([]) when there are truly 0 checkable factual claims (in which case "chunkFactualPercentage" MUST be 0).
 4. EXTRACT ALL FACTUAL CLAIMS ("claims"):
-   - Do NOT summarize the chunk into just 1 or 2 takeaways! Extract EVERY distinct verifiable factual claim made in this chunk.
-   - Skip pure subjective opinions ("I love this movie"), jokes/sarcasm, greetings, and transitional filler.
+   - Scan this chunk CHRONOLOGICALLY from start to finish — do NOT summarize the chunk into just 1–3 highlights and do NOT skip examples in the middle or end!
+   - Extract EVERY distinct, substantive verifiable factual claim made in this chunk, explicitly including:
+     • Scientific, biological, medical, psychological, or anthropological findings and studies
+     • Historical claims, colonial/cultural history, dates, and cause-and-effect assertions
+     • Real-world case studies, cross-cultural examples, statistics, and named attributions
+   - IMPORTANT ON HUMOR & ANECDOTES: Speakers (especially lecturers) often deliver real historical or scientific claims conversationally or with humor / "[LAUGHTER]". NEVER skip a verifiable factual claim just because it is told as an engaging story or followed by laughter.
+   - Skip ONLY pure subjective tastes ("I love this"), pure punchlines with zero factual premise, greetings, sponsor reads, and transitional filler ("okay, let's move on").
    - For each factual claim:
      - "startTime": exact start time in seconds (number) from the transcript segment where the claim begins.
      - "endTime": exact end time in seconds (number) where the claim finishes.
      - "claimText": concise quote or faithful summary of the specific claim made by the speaker.
      - "verdict":
        - "TRUE" = Factually accurate and supported by consensus evidence.
-       - "QUESTIONABLE" = Misleading, missing crucial context, exaggerated, cherry-picked, unsubstantiated, or mixed accuracy.
+       - "QUESTIONABLE" = Misleading, oversimplified, missing crucial context, exaggerated, disputed in the literature, or mixed accuracy.
        - "FALSE" = Outright false, fabricated, or directly contradicted by established facts.
-     - "explanation": 1-2 crisp sentences explaining the verdict with the actual facts/numbers.
+     - "explanation": 1-2 crisp sentences explaining the verdict with the actual facts/numbers/nuance.
      - "needsSearch": Set to TRUE if:
-       (a) The claim cites specific statistics, dates, or numbers you aren't 100% certain of, OR
+       (a) The claim cites specific statistics, dates, historical/anthropological studies, or numbers you aren't 100% certain of, OR
        (b) The claim involves recent events (2024-${currentYear}) or current positions/records, OR
        (c) You marked the claim as "QUESTIONABLE" or "FALSE" and live web verification / source citations would strengthen the proof.
-       Set to FALSE if it is a timeless, well-established fact (or obvious falsehood) that requires no web search.
+       Set to FALSE if it is a timeless, well-established textbook fact (or obvious falsehood) that requires no web search.
      - "searchQuery": If "needsSearch" is true, provide a concise, specific Google Search query to verify this claim. Otherwise empty string.
 
 Respond ONLY with valid JSON matching this schema:
@@ -558,6 +571,7 @@ Respond ONLY with valid JSON matching this schema:
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       generationConfig: {
         temperature: 0.1,
+        maxOutputTokens: 8192,
         responseMimeType: 'application/json'
       }
     })
@@ -672,7 +686,8 @@ Return ONLY a JSON object (no markdown fences needed, or inside a \`\`\`json blo
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       tools: [{ google_search: {} }],
       generationConfig: {
-        temperature: 0.1
+        temperature: 0.1,
+        maxOutputTokens: 8192
       }
     })
   });
