@@ -10,7 +10,7 @@
 (() => {
   if (window.__ytTruthContentInitialized) return;
   window.__ytTruthContentInitialized = true;
-  console.info('[Truth Bar] Content script initialized (v1.0.24)');
+  console.info('[Truth Bar] Content script initialized (v1.0.25)');
 
   const STATE = {
     videoId: null,
@@ -34,7 +34,7 @@
     activeFilter: 'ALL', // 'ALL' | 'FALSE' | 'QUESTIONABLE' | 'TRUE'
     activeClaimId: null,
     settings: {
-      version: '1.0.24',
+      version: '1.0.25',
       hasApiKey: false,
       maskedKey: '',
       geminiModel: 'gemini-3.8-flash',
@@ -401,7 +401,7 @@
           </div>
 
           <div class="yt-truth-right-section">
-            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.24</span>
+            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.25</span>
             <span class="yt-truth-progress-badge" id="yt-truth-progress-badge">
               <span class="yt-truth-spinner" id="yt-truth-spinner"></span>
               <span id="yt-truth-progress-text">Starting</span>
@@ -641,7 +641,7 @@
       const includeCtx = Boolean(
         container.querySelector('#yt-truth-fb-include-ctx')?.checked
       );
-      const version = STATE.settings?.version || '1.0.24';
+      const version = STATE.settings?.version || '1.0.25';
       const videoTitle = getCleanVideoTitle();
       const currentTimeSec = Math.floor(getCurrentTimeSec());
       const videoUrl = getVideoTimestampUrl(currentTimeSec);
@@ -968,6 +968,7 @@
     const countersEl = mounted.querySelector('#yt-truth-counters');
     const verdictBadge = mounted.querySelector('#yt-truth-verdict-badge');
     const liveTimeEl = mounted.querySelector('#yt-truth-live-time');
+    const liveTextWrap = mounted.querySelector('.yt-truth-live-text-wrap');
     const liveClaimEl = mounted.querySelector('#yt-truth-live-claim');
     const liveExpEl = mounted.querySelector('#yt-truth-live-explanation');
     const searchingPill = mounted.querySelector('#yt-truth-searching-pill');
@@ -1017,6 +1018,8 @@
     if (feedbackBoxEl) {
       feedbackBoxEl.classList.toggle('hidden', !STATE.showFeedbackPanel);
     }
+
+    if (liveTextWrap) liveTextWrap.style.display = '';
 
     // 1. Missing API key state
     if (STATE.missingApiKey) {
@@ -1111,6 +1114,7 @@
       if (activeClaim) {
         const vLower = activeClaim.verdict.toLowerCase();
         barEl.className = `yt-truth-bar state-active-${vLower}`;
+        barEl.title = 'Click to view claim details';
 
         verdictBadge.style.display = 'inline-block';
         verdictBadge.className = `yt-truth-verdict-badge verdict-${vLower}`;
@@ -1126,16 +1130,20 @@
         liveTimeEl.style.display = 'inline-block';
         setTextIfChanged(liveTimeEl, formatTime(activeClaim.startTime));
 
-        setTextIfChanged(liveClaimEl, `"${activeClaim.claimText}"`);
-        setTextIfChanged(liveExpEl, activeClaim.explanation);
+        // Keep the top bar clean & minimal — show verdict badge + timestamp only; click bar to inspect full claim text
+        setTextIfChanged(liveClaimEl, '');
+        setTextIfChanged(liveExpEl, '');
+        if (liveTextWrap) liveTextWrap.style.display = 'none';
 
         searchingPill.style.display = activeClaim.verifyingWithSearch ? 'inline-block' : 'none';
       } else {
         // Neutral slate state between claims when no factual claim is actively being evaluated
         barEl.className = 'yt-truth-bar state-neutral';
+        barEl.title = 'Click to view all fact-checked claims';
         verdictBadge.style.display = 'none';
         liveTimeEl.style.display = 'none';
         searchingPill.style.display = 'none';
+        if (liveTextWrap) liveTextWrap.style.display = '';
 
         if (STATE.error) {
           setTextIfChanged(liveClaimEl, `Error: ${STATE.error}`);
