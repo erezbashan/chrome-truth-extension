@@ -509,7 +509,7 @@ TRANSCRIPT SEGMENTS IN THIS CHUNK:
 ${transcriptLines}
 
 INSTRUCTIONS:
-1. LANGUAGE: Write all output text fields ("irrelevantReason", "chunkSummary", "claimText", "explanation") in the SAME language as the transcript (language code: "${languageCode || 'en'}"). If the language cannot be determined, use English.
+1. LANGUAGE: Write all output text fields ("irrelevantReason", "chunkSummary", "shortLabel", "claimText", "explanation") in the SAME language as the transcript (language code: "${languageCode || 'en'}"). If the language cannot be determined, use English.
 2. VIDEO RELEVANCE ("isVideoRelevant"):
    - Set "isVideoRelevant" to FALSE ONLY if this video is clearly NOT applicable for factual verification — such as a music video / song lyrics, fictional movie / drama / story, comedy sketch, ASMR, or pure entertainment/gameplay with zero factual assertions about the real world.
    - If "isVideoRelevant" is FALSE, set "irrelevantReason" to a short 2-4 word label (e.g., "Fictional TV Clip", "Music Video", "Comedy Sketch").
@@ -528,6 +528,7 @@ INSTRUCTIONS:
    - For each factual claim:
      - "startTime": exact start time in seconds (number) from the transcript segment where the claim begins.
      - "endTime": exact end time in seconds (number) where the claim finishes.
+     - "shortLabel": ultra-short 3-6 word headline (max 45 characters, NO quotes) summarizing the claim for a single-line toolbar badge (e.g., "Calhoun 1950s overcrowding rat studies").
      - "claimText": concise quote or faithful summary of the specific claim made by the speaker.
      - "verdict":
        - "TRUE" = Factually accurate and supported by consensus evidence.
@@ -551,6 +552,7 @@ Respond ONLY with valid JSON matching this schema:
     {
       "startTime": number,
       "endTime": number,
+      "shortLabel": string,
       "claimText": string,
       "verdict": "TRUE" | "QUESTIONABLE" | "FALSE",
       "explanation": string,
@@ -611,6 +613,7 @@ Respond ONLY with valid JSON matching this schema:
       chunkIndex: chunk.index,
       startTime: start,
       endTime: end,
+      shortLabel: String(c.shortLabel || '').trim(),
       claimText: String(c.claimText || '').trim(),
       verdict,
       explanation: String(c.explanation || '').trim(),

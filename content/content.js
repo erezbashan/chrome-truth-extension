@@ -10,7 +10,7 @@
 (() => {
   if (window.__ytTruthContentInitialized) return;
   window.__ytTruthContentInitialized = true;
-  console.info('[Truth Bar] Content script initialized (v1.0.25)');
+  console.info('[Truth Bar] Content script initialized (v1.0.26)');
 
   const STATE = {
     videoId: null,
@@ -34,7 +34,7 @@
     activeFilter: 'ALL', // 'ALL' | 'FALSE' | 'QUESTIONABLE' | 'TRUE'
     activeClaimId: null,
     settings: {
-      version: '1.0.25',
+      version: '1.0.26',
       hasApiKey: false,
       maskedKey: '',
       geminiModel: 'gemini-3.8-flash',
@@ -107,6 +107,20 @@
     } catch {
       return false;
     }
+  }
+
+  function getShortBarLabel(claim) {
+    if (!claim) return '';
+    const raw = String(claim.shortLabel || claim.claimText || '')
+      .replace(/^["'“”]+|["'“”]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const maxLen = 52;
+    if (raw.length <= maxLen) return raw;
+    const cut = raw.slice(0, maxLen);
+    const lastSpace = cut.lastIndexOf(' ');
+    const trimmed = (lastSpace > 24 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\-–—]+$/, '');
+    return `${trimmed}…`;
   }
 
   function getCleanVideoTitle() {
@@ -401,7 +415,7 @@
           </div>
 
           <div class="yt-truth-right-section">
-            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.25</span>
+            <span class="yt-truth-version-badge" id="yt-truth-version-badge" title="Extension Build Version">v1.0.26</span>
             <span class="yt-truth-progress-badge" id="yt-truth-progress-badge">
               <span class="yt-truth-spinner" id="yt-truth-spinner"></span>
               <span id="yt-truth-progress-text">Starting</span>
@@ -641,7 +655,7 @@
       const includeCtx = Boolean(
         container.querySelector('#yt-truth-fb-include-ctx')?.checked
       );
-      const version = STATE.settings?.version || '1.0.25';
+      const version = STATE.settings?.version || '1.0.26';
       const videoTitle = getCleanVideoTitle();
       const currentTimeSec = Math.floor(getCurrentTimeSec());
       const videoUrl = getVideoTimestampUrl(currentTimeSec);
@@ -1130,10 +1144,10 @@
         liveTimeEl.style.display = 'inline-block';
         setTextIfChanged(liveTimeEl, formatTime(activeClaim.startTime));
 
-        // Keep the top bar clean & minimal — show verdict badge + timestamp only; click bar to inspect full claim text
-        setTextIfChanged(liveClaimEl, '');
+        // Short single-line headline only (never spills to a second line); click bar for full claim & explanation
+        if (liveTextWrap) liveTextWrap.style.display = '';
+        setTextIfChanged(liveClaimEl, getShortBarLabel(activeClaim));
         setTextIfChanged(liveExpEl, '');
-        if (liveTextWrap) liveTextWrap.style.display = 'none';
 
         searchingPill.style.display = activeClaim.verifyingWithSearch ? 'inline-block' : 'none';
       } else {
